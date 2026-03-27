@@ -11,7 +11,7 @@ export type SafariFriendlyVideoProps = Omit<
 > & {
   src: string;
   variant?: SafariFriendlyVideoVariant;
-  /** Override guessed MIME for `<source type>` (helps Safari pick a decoder). */
+  /** Override MIME for a single `<source type>` (e.g. `File.type` from upload). */
   mimeType?: string;
   /**
    * Media Fragments hash only (e.g. `t=0.001`). Never use a path suffix like `/t=0.001`.
@@ -34,12 +34,17 @@ function applyMediaFragment(src: string, fragment?: string): string {
 }
 
 /**
- * HTML5 video tuned for WebKit/iOS: explicit `<source type>`, no placeholder `<track>`,
- * conservative defaults per variant (no modal autoplay; thumbnail uses metadata + preload none friendly defaults).
+ * HTML5 video tuned for WebKit/iOS: no placeholder `<track>`, conservative defaults
+ * (no modal autoplay; thumbnail preloads metadata).
  *
- * If specific files still fail only on iOS after this layer, inspect codecs with
- * `ffprobe` (video/audio codec and profile) and transcode outliers to H.264 + AAC
- * in MP4 as a pipeline step — not solvable purely in the player.
+ * **MP4 / WebM / unknown extension:** use `src` on `<video>` only so the browser uses
+ * the origin `Content-Type` (avoids `<source type>` mismatches that break loading).
+ *
+ * **`.mov` / `.qt` without `mimeType`:** many CDNs serve these as `video/mp4`; Chrome
+ * often rejects a lone `type="video/quicktime"`. We emit two `<source>`s (mp4 then qt).
+ *
+ * If specific files still fail only on iOS, inspect codecs with `ffprobe` and transcode
+ * outliers to H.264 + AAC in MP4.
  */
 export const SafariFriendlyVideo = forwardRef<
   HTMLVideoElement,
@@ -65,8 +70,8 @@ export const SafariFriendlyVideo = forwardRef<
     () => applyMediaFragment(src, mediaFragment),
     [src, mediaFragment],
   );
-  const resolvedMime = mimeType ?? guessVideoMime(src);
-  const sourceType = resolvedMime ?? "video/mp4";
+  const path = src.split("?")[0].split("#")[0].toLowerCase();
+  const isMovLike = path.endsWith(".mov") || path.endsWith(".qt");
 
   const defaultPreload = preload ?? (variant === "modal" ? "auto" : "metadata");
   const defaultControls = controls ?? variant === "modal";
@@ -74,9 +79,12 @@ export const SafariFriendlyVideo = forwardRef<
   const defaultAutoPlay = autoPlay ?? false;
   const defaultPlaysInline = playsInline ?? true;
 
+  const useDirectSrcOnVideo = !mimeType && !isMovLike;
+
   return (
     <video
       ref={ref}
+      src={useDirectSrcOnVideo ? resolvedSrc : undefined}
       className={className}
       preload={defaultPreload}
       controls={defaultControls}
@@ -85,7 +93,14 @@ export const SafariFriendlyVideo = forwardRef<
       playsInline={defaultPlaysInline}
       {...rest}
     >
-      <source src={resolvedSrc} type={sourceType} />
+      {mimeType ? (
+        <source src={resolvedSrc} type={mimeType} />
+      ) : isMovLike ? (
+        <>
+          <source src={resolvedSrc} type="video/mp4" />
+          <source src={resolvedSrc} type="video/quicktime" />
+        </>
+      ) : null}
       {children}
     </video>
   );
